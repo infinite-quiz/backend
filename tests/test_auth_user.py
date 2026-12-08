@@ -10,6 +10,13 @@ def test_register_login_me(client, unique_email):
     me = client.get("/api/user/me")
     assert me.status_code == 200
     assert me.json()["displayName"] == "Alice"
+    assert me.json()["energy"] == {"current": 10, "max": 10}
+    assert me.json()["rank"] == {"tier": "bronze", "points": 1000, "nextRankPoints": 1200}
+    assert client.get("/api/user/me/achievements").json() == {
+        "achievements": [],
+        "summary": {"receivedCount": 0, "totalCount": 0},
+        "nextAchievement": None,
+    }
 
     client.post("/api/auth/logout")
     assert client.get("/api/user/me").status_code == 401
@@ -29,9 +36,13 @@ def test_leaderboard(client, unique_email):
     )
     assert reg.status_code == 200, reg.text
 
-    resp = client.get("/api/leaderboard")
+    resp = client.get("/api/leaderboard?rank=bronze")
     assert resp.status_code == 200
     body = resp.json()
     assert "leaders" in body
     assert body["me"] is not None
     assert body["me"]["displayName"] == "Bob"
+    assert body["myPosition"] == 1
+    assert body["leaders"][0]["rank"] == {"tier": "bronze"}
+    assert body["players"] == []
+    assert client.get("/api/leaderboard?rank=silver").json()["myPosition"] is None

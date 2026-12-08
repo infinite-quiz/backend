@@ -11,7 +11,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db.models.user import User
+from app.db.models.user import GOLD_RANK_POINTS, MAX_ENERGY, SILVER_RANK_POINTS, User
 
 COOKIE_NAME = "quiz_session"
 
@@ -108,14 +108,22 @@ def login_user(db: Session, email: str, password: str) -> User:
 
 
 def public_profile(user: User) -> dict:
+    rank = {"tier": user.rank_tier, "points": user.rank_points}
+    next_rank_points = {
+        "bronze": SILVER_RANK_POINTS,
+        "silver": GOLD_RANK_POINTS,
+    }.get(user.rank_tier)
+    if next_rank_points is not None:
+        rank["nextRankPoints"] = next_rank_points
     return {
         "id": user.id,
         "email": user.email,
         "displayName": user.display_name or user.username,
         "username": user.username,
+        "handle": user.username,
         "level": user.level,
-        "energy": user.energy,
+        "energy": {"current": user.energy, "max": MAX_ENERGY},
         "streakDays": user.streak_days,
-        "rank": user.rank_tier,
+        "rank": rank,
         "rankPoints": user.rank_points,
     }
