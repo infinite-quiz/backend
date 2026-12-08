@@ -124,6 +124,7 @@ def serialize_match(
     if active and active.deadline_at is not None:
         now = _now()
         current_question = CurrentQuestionPublic(
+            match_id=match.id,
             question_id=active.id,
             round=active.round_index + 1,
             round_index=active.round_index,

@@ -58,6 +58,7 @@ class MatchPlayerPublic(BaseModel):
 
 
 class CurrentQuestionPublic(BaseModel):
+    match_id: str
     question_id: str
     round: int
     round_index: int
