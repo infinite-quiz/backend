@@ -18,6 +18,9 @@ Auth: cookie `quiz_session` (HttpOnly) или `Authorization: Bearer <token>`
 
 Response register/login: `{ "user": { id, email, displayName, level, energy, streakDays, rank, rankPoints } }`
 
+`energy` содержит `current` и `max`. В `rank` приходят `tier`, `points` и, при
+наличии следующего ранга, `nextRankPoints`.
+
 ## User / meta
 
 | Method | Path |
@@ -26,6 +29,36 @@ Response register/login: `{ "user": { id, email, displayName, level, energy, str
 | GET | `/user/me/statistics?period=week\|month\|all&expected_user_id=` |
 | GET | `/user/me/achievements?filter=all\|received\|progress&expected_user_id=` |
 | GET | `/leaderboard?rank=all\|bronze\|silver\|gold` |
+
+Статистика возвращает `statistics` с числом ответов, верных ответов и лучшей
+серией, а также `activity` по дням и `topics` по темам. Периоды `week` и `month`
+включают последние 7 и 30 дней по UTC. Достижения возвращают `achievements`,
+`summary` и `nextAchievement`. Лидерборд возвращает `leaders` (первые три
+места), `players`, `myPosition`, `myMovement` и `scopeLabel`.
+
+## Поиск игроков и друзья
+
+Эти маршруты принимают cookie-сессию и Bearer-токен. Идентификатор текущего
+игрока определяется по сессии.
+
+| Метод | Путь | Результат |
+|---|---|---|
+| GET | `/user/search?q=имя_или_ник&limit=20&offset=0` | `{ players, nextOffset }` |
+| GET | `/friends` | `{ friends, incoming, outgoing }` |
+| POST | `/friends/requests` | Создать заявку. Тело `{ "userId": "..." }` |
+| POST | `/friends/requests/{user_id}/accept` | Принять входящую заявку от этого игрока |
+| DELETE | `/friends/requests/{user_id}` | Отменить исходящую или отклонить входящую заявку |
+| DELETE | `/friends/{user_id}` | Удалить игрока из друзей |
+
+Карточка игрока содержит `id`, `displayName`, `handle` и `rank` с полями
+`tier` и `points`. Результат поиска дополнительно содержит `friendshipStatus`
+со значением `none`, `incoming`, `outgoing` или `friends`. `nextOffset` равен
+`null`, когда результатов больше нет.
+
+Список друзей и POST-запросы возвращают записи с полями `player`, `status`,
+`createdAt` и `acceptedAt`. Повторная отправка возвращает текущую запись.
+Чтобы принять встречную заявку, используйте маршрут `accept`. Удаление
+возвращает `204`, в том числе если запись уже удалена.
 
 ## Solo
 
@@ -54,7 +87,7 @@ Response: `{ "session_id", "status": "saved" }`
 |--------|------|------------|
 | POST | `/ranked/queue` | автоподбор → `{ ticket_id, status }` |
 | DELETE | `/ranked/queue/{ticket_id}` | отмена поиска |
-| GET | `/ranked/current` | idle / searching / matched + snapshot |
+| GET | `/ranked/current` | idle / searching / matched + поле `match` |
 | POST | `/ranked/matches/{id}/leave` | выход / сдача |
 | GET | `/ranked/matches/{id}` | snapshot с `current_question`, `own_answer`, `last_round_result` |
 | POST | `/ranked/matches` | invite-режим (опционально) |
