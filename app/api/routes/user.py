@@ -5,14 +5,26 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, union_all
 from sqlalchemy.orm import Session
 
-from app.api.deps_auth import get_current_user
+from app.api.deps_auth import get_current_user, get_session_user
 from app.db.models.quiz import Answer, QuizSession
 from app.db.models.ranked import Match, MatchPlayer, RoundAnswer
 from app.db.models.user import User
 from app.db.session import get_db
-from app.services import auth_service
+from app.schemas.social import PlayerSearchResponse
+from app.services import auth_service, social_service
 
 router = APIRouter()
+
+
+@router.get("/search")
+def search_players(
+    q: str = Query(min_length=1, max_length=100),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_session_user),
+) -> PlayerSearchResponse:
+    return social_service.search_players(db, user.id, q, limit, offset)
 
 
 @router.get("/me")

@@ -65,6 +65,7 @@ def client():
         db.execute(text("DELETE FROM answers"))
         db.execute(text("DELETE FROM questions"))
         db.execute(text("DELETE FROM quiz_sessions"))
+        db.execute(text("DELETE FROM friendships"))
         db.execute(text("DELETE FROM users"))
         db.commit()
     finally:

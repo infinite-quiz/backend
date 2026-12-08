@@ -42,6 +42,13 @@ def get_current_user(
     return user
 
 
+def get_session_user(
+    db: Session = Depends(get_db),
+    token: str | None = Depends(get_session_token),
+) -> User:
+    return get_current_user(get_current_user_optional(db, token, x_user_id=None))
+
+
 def resolve_user_id(
     user: User | None = Depends(get_current_user_optional),
     user_id: str | None = Query(default=None),
