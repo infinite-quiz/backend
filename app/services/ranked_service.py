@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import get_settings
@@ -20,7 +21,7 @@ from app.db.models.ranked import (
     RoundAnswer,
     RoundStatus,
 )
-from app.db.models.user import User
+from app.db.models.user import GOLD_RANK_POINTS, SILVER_RANK_POINTS, User
 from app.db.session import SessionLocal
 from app.schemas.quiz import GenerateQuestionsRequest
 from app.schemas.ranked import (
@@ -32,6 +33,7 @@ from app.schemas.ranked import (
     OwnAnswerPublic,
 )
 from app.services.generator import generate_questions
+from app.services.ranked_rating import points_for_win
 from app.services.ws_manager import ws_manager
 
 _TOPIC_CANDIDATES: dict[str, list[str]] = {}
@@ -200,14 +202,36 @@ async def broadcast_match_state(match_id: str) -> None:
         db.close()
 
 
-def create_match(db: Session, payload: CreateMatchRequest) -> MatchResponse:
+def _add_player(db: Session, match: Match, user: User, slot: int) -> None:
+    db.add(
+        MatchPlayer(
+            match_id=match.id,
+            user_id=user.id,
+            slot=slot,
+            display_name=user.display_name or user.username,
+            banned_topics=[],
+        )
+    )
+
+
+def create_match(
+    db: Session,
+    payload: CreateMatchRequest,
+    *,
+    opponent: JoinMatchRequest | None = None,
+) -> MatchResponse:
     if not payload.user_id:
         raise HTTPException(status_code=400, detail="user_id required")
     settings = get_settings()
     user = _ensure_user(db, payload.user_id, payload.display_name)
+    guest = None
+    if opponent is not None:
+        if not opponent.user_id or opponent.user_id == user.id:
+            raise HTTPException(status_code=400, detail="Distinct opponent user_id required")
+        guest = _ensure_user(db, opponent.user_id, opponent.display_name)
 
     match = Match(
-        status=MatchStatus.lobby,
+        status=MatchStatus.banning if guest is not None else MatchStatus.lobby,
         difficulty=payload.difficulty,
         language=payload.language,
         round_count=payload.round_count or settings.ranked_default_rounds,
@@ -219,15 +243,9 @@ def create_match(db: Session, payload: CreateMatchRequest) -> MatchResponse:
     db.add(match)
     db.flush()
 
-    db.add(
-        MatchPlayer(
-            match_id=match.id,
-            user_id=user.id,
-            slot=1,
-            display_name=user.display_name or user.username,
-            banned_topics=[],
-        )
-    )
+    _add_player(db, match, user, slot=1)
+    if guest is not None:
+        _add_player(db, match, guest, slot=2)
     db.commit()
 
     candidates = payload.topic_candidates or settings.ranked_topic_list
@@ -262,15 +280,7 @@ def join_match(db: Session, match_id: str, payload: JoinMatchRequest) -> MatchRe
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Match is full")
 
     user = _ensure_user(db, payload.user_id, payload.display_name)
-    db.add(
-        MatchPlayer(
-            match_id=match.id,
-            user_id=user.id,
-            slot=2,
-            display_name=user.display_name or user.username,
-            banned_topics=[],
-        )
-    )
+    _add_player(db, match, user, slot=2)
     match.status = MatchStatus.banning
     db.commit()
     return serialize_match(db, match, viewer_user_id=user.id)
@@ -346,7 +356,7 @@ async def leave_match(db: Session, match_id: str, user_id: str) -> MatchResponse
 
 def _cancel_timer(match_id: str) -> None:
     task = _ROUND_TIMERS.pop(match_id, None)
-    if task and not task.done():
+    if task and not task.done() and task is not asyncio.current_task():
         task.cancel()
 
 
@@ -837,14 +847,25 @@ async def finish_match(
     reason: str = "completed",
     leaver_user_id: str | None = None,
 ) -> None:
+    # Claim the finish in the same transaction that writes both ratings.
+    finished_id = db.scalar(
+        update(Match)
+        .where(
+            Match.id == match.id,
+            Match.status.not_in([MatchStatus.finished, MatchStatus.cancelled]),
+        )
+        .values(
+            status=MatchStatus.cancelled if reason == "leave" else MatchStatus.finished,
+            finished_at=_now(),
+        )
+        .returning(Match.id)
+        .execution_options(synchronize_session=False)
+    )
+    if finished_id is None:
+        db.expire(match)
+        return
     _cancel_timer(match.id)
-    if reason == "leave":
-        match.status = MatchStatus.cancelled
-    else:
-        match.status = MatchStatus.finished
-    match.finished_at = _now()
 
-    # simple rating: +15 win / -10 loss / 0 draw
     ranking = sorted(
         [
             {"user_id": p.user_id, "display_name": p.display_name, "score": p.score}
@@ -853,32 +874,39 @@ async def finish_match(
         key=lambda x: x["score"],
         reverse=True,
     )
-    rating_deltas: dict[str, int] = {}
-    if len(ranking) == 2:
-        if leaver_user_id:
-            for row in ranking:
-                rating_deltas[row["user_id"]] = -10 if row["user_id"] == leaver_user_id else 15
-        elif ranking[0]["score"] == ranking[1]["score"]:
-            rating_deltas = {ranking[0]["user_id"]: 0, ranking[1]["user_id"]: 0}
-        else:
-            rating_deltas = {ranking[0]["user_id"]: 15, ranking[1]["user_id"]: -10}
+    users = {
+        user.id: user
+        for user in db.scalars(
+            select(User)
+            .where(User.id.in_([row["user_id"] for row in ranking]))
+            .order_by(User.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    rating_deltas = dict.fromkeys((row["user_id"] for row in ranking), 0)
+    if len(ranking) == 2 and len(users) == 2:
+        winner_id, loser_id = (row["user_id"] for row in ranking)
+        if leaver_user_id == winner_id:
+            winner_id, loser_id = loser_id, winner_id
+        if leaver_user_id is not None or ranking[0]["score"] != ranking[1]["score"]:
+            winner, loser = users[winner_id], users[loser_id]
+            points = points_for_win(winner.rank_points, loser.rank_points)
+            rating_deltas[winner_id] = points
+            rating_deltas[loser_id] = -min(points, loser.rank_points)
 
-        for p in match.players:
-            user = db.get(User, p.user_id)
-            if user is None:
-                continue
-            delta = rating_deltas.get(p.user_id, 0)
-            user.rank_points = max(0, user.rank_points + delta)
-            if user.rank_points >= 1500:
+        for user in users.values():
+            user.rank_points += rating_deltas[user.id]
+            if user.rank_points >= GOLD_RANK_POINTS:
                 user.rank_tier = "gold"
-            elif user.rank_points >= 1200:
+            elif user.rank_points >= SILVER_RANK_POINTS:
                 user.rank_tier = "silver"
             else:
                 user.rank_tier = "bronze"
 
     for row in ranking:
         row["rating_delta"] = rating_deltas.get(row["user_id"], 0)
-        user = db.get(User, row["user_id"])
+        user = users.get(row["user_id"])
         if user:
             row["rank_points"] = user.rank_points
             row["rank"] = user.rank_tier

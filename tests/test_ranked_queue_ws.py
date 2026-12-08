@@ -74,9 +74,19 @@ def test_queue_matchmaking_and_autostart(client):
             guest_ws.send_json({"type": "ban_topics", "topics": ["Спорт"]})
 
             host_fin, guest_fin = _play_until_finished(host_ws, guest_ws)
-            assert "rating_delta" in host_fin
-            assert "ranking" in host_fin
+            assert host_fin["rating_delta"] == 25
+            assert guest_fin["rating_delta"] == -25
+            assert {row["user_id"]: row["rank_points"] for row in host_fin["ranking"]} == {
+                "host1": 1025,
+                "guest1": 975,
+            }
             assert guest_fin["match_id"] == match_id
+
+    assert client.get("/api/ranked/current", params={"user_id": "host1"}).json()["status"] == "idle"
+    again = client.post("/api/ranked/queue", json={"user_id": "guest1"})
+    assert again.status_code == 200
+    assert again.json()["status"] == "searching"
+    assert again.json()["ticket_id"] != q2.json()["ticket_id"]
 
 
 def test_leave_match(client):
@@ -100,6 +110,29 @@ def test_leave_match(client):
     assert left.status_code == 200
     assert left.json()["status"] in {"cancelled", "finished"}
     assert left.json()["finish_reason"] == "leave"
+
+
+def test_last_round_timeout_broadcasts_a_draw_without_rating_change(client):
+    created = client.post(
+        "/api/ranked/matches",
+        json={"user_id": "host_draw", "round_count": 1, "round_seconds": 5},
+    )
+    assert created.status_code == 200
+    match_id = created.json()["match_id"]
+    joined = client.post(f"/api/ranked/matches/{match_id}/join", json={"user_id": "guest_draw"})
+    assert joined.status_code == 200
+
+    with client.websocket_connect(f"/ws/ranked/{match_id}?user_id=host_draw") as host_ws:
+        with client.websocket_connect(f"/ws/ranked/{match_id}?user_id=guest_draw") as guest_ws:
+            _recv_until(host_ws, {"match_state", "ban_phase"})
+            _recv_until(guest_ws, {"match_state", "ban_phase"})
+            host_ws.send_json({"type": "ban_topics", "topics": []})
+            guest_ws.send_json({"type": "ban_topics", "topics": []})
+
+            for ws in (host_ws, guest_ws):
+                result = _recv_until(ws, {"match_finished"})
+                assert result["rating_delta"] == 0
+                assert [row["rank_points"] for row in result["ranking"]] == [1000, 1000]
 
 
 def test_match_snapshot_has_reconnect_fields(client):
@@ -141,5 +174,6 @@ def test_match_snapshot_has_reconnect_fields(client):
             assert body["status"] == "in_progress"
             assert body["current_question"] is not None
             assert body["current_question"]["question_id"] == q["question_id"]
+            assert body["current_question"]["match_id"] == match_id
             assert body["own_answer"] is not None
             assert body["own_answer"]["selected_index"] == 1

@@ -42,11 +42,12 @@ def enqueue(
 @router.delete("/queue/{ticket_id}", response_model=QueueTicketResponse, summary="Cancel search")
 def cancel_queue(
     ticket_id: str,
+    db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user_optional),
     user_id: str | None = Query(default=None),
 ) -> QueueTicketResponse:
     uid = _uid(user_id, user)
-    return queue_service.cancel(ticket_id, uid)
+    return queue_service.cancel(db, ticket_id, uid)
 
 
 @router.get("/current", response_model=RankedCurrentResponse, summary="Restore search or match")
