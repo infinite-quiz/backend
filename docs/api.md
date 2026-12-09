@@ -163,8 +163,48 @@ Interactive docs: `http://localhost:8000/docs`
 
 ---
 
+Solo `POST /api/quiz/start` и `POST /api/quiz/{session_id}/answer` этот раздел не меняет.
+
+---
+
+## Auth token
+
+### `POST /api/auth/token`
+
+Заглушка входа: по уже существующему `user_id` выдаёт подписанный токен для WebSocket. Пароля нет.
+
+**Request**
+```json
+{ "user_id": "uuid" }
+```
+
+**Response 200**
+```json
+{
+  "access_token": "....",
+  "token_type": "bearer",
+  "user_id": "uuid",
+  "expires_in": 86400
+}
+```
+
+**404** — пользователь не найден.
+
+---
+
+## WebSocket
+
+`WS /api/ws?token=<access_token>`
+
+Тот же список `CORS_ORIGINS`, что у HTTP. Браузерный `Origin` вне списка отклоняется при рукопожатии. Токен можно передать и заголовком `Authorization: Bearer`.
+
+События 1v1 (инвайт двух известных пользователей, без матчмейкинга) — в [docs/ws.md](ws.md).
+
+---
+
 ## Frontend env
 
 ```env
 VITE_API_URL=http://localhost:8000/api
+VITE_WS_URL=ws://localhost:8000/api/ws
 ```

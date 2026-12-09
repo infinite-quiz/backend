@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     generator_url: str | None = None
     generator_timeout_sec: int = 30
 
+    auth_token_secret: str = "dev-insecure-change-me"
+    auth_token_ttl_sec: int = 60 * 60 * 24
+    ranked_rating_start: int = 1000
+    ranked_rating_delta: int = 25
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

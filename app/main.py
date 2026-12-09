@@ -29,4 +29,5 @@ def root() -> dict[str, str]:
         "service": settings.app_name,
         "docs": "/docs",
         "health": f"{settings.api_prefix}/health",
+        "ws": f"{settings.api_prefix}/ws",
     }
