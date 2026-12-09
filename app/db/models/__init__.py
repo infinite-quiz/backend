@@ -1,21 +1,14 @@
-from app.db.models.quiz import Answer, Question, QuizSession
-from app.db.models.ranked import (
-    RankedAnswer,
-    RankedMatch,
-    RankedMatchPlayer,
-    RankedQuestion,
-    RankedRating,
-)
 from app.db.models.user import User
+from app.db.models.quiz import Answer, Question, QuizSession
+from app.db.models.ranked import Match, MatchPlayer, Round, RoundAnswer
 
 __all__ = [
     "User",
     "QuizSession",
     "Question",
     "Answer",
-    "RankedRating",
-    "RankedMatch",
-    "RankedMatchPlayer",
-    "RankedQuestion",
-    "RankedAnswer",
+    "Match",
+    "MatchPlayer",
+    "Round",
+    "RoundAnswer",
 ]
